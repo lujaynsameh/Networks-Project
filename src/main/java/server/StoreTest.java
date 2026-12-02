@@ -46,5 +46,17 @@ static Message make(String clientId, String text) {
         check("getAfter(1) returns 2 messages", after1.size() == 2);
         check("getAfter(1) starts with id 2", after1.get(0).id == 2);
         check("getAfter(3) returns nothing", store.getAfter(3).isEmpty());
+
+         // Test 4: ACK carries the client id and the server id
+        Message stored = store.add(make("z", "ack me"));
+        Message ack = Acks.makeAck(stored);
+        check("ack type is ACK", ack.type == Message.Type.ACK);
+        check("ack echoes clientMsgId", "z".equals(ack.clientMsgId));
+        check("ack carries server id", ack.id == stored.id);
+        check("ack goes to the sender", "jana".equals(ack.target));
+
+        // Test 5: ACK for a duplicate uses the ORIGINAL id
+        Message dup = store.add(make("z", "ack me"));
+        check("duplicate ack has the original id", Acks.makeAck(dup).id == stored.id);
     }
 }
