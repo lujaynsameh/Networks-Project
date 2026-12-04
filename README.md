@@ -13,9 +13,6 @@
 - Person 4 
 #### Hala Maged: 
 
-<<<<<<< HEAD
 bagarab haga aho.   
 jessyyyymalakkkk
 bagarab haga aho
-=======
->>>>>>> origin/main
