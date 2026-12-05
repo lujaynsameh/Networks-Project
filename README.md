@@ -1,9 +1,8 @@
 # Networks-Project 
 
-- Person 1
-#### Lujayn Sameh :
+# Person 1: Lujayn Sameh 
 
-# Person 1: Server Core (Network, Transport, Metrics)
+### Server Core (Network, Transport, Metrics)
 
 ## How to run (Linux)
 1. `hostname -I` -> note the Wi-Fi **IPv4 address** (e.g. `192.168.1.23`).
@@ -60,14 +59,120 @@ Latency = round trip from a client sending a message to receiving the server's b
 - `ChatServer.safeSend(conn, text)` sends to one client safely; `getClients()` exposes the connection map.
 - `client/index.html` is a placeholder test client; P4 replaces it.
 
+---
 
-- Person 2
-#### Jana Khaled :
+# Person 2: Jana Khaled 
 
-- Person 3
-#### Jassen Malak: 
 
-- Person 4 
+## Transport: reliable sync (no loss, no duplicates)
+
+**Message identity**
+- Each message has two ids: `clientMsgId` (made by the client, used to recognize a resend) and `id` (assigned by the server, increasing from 1, used for ordering and sync).
+- `InMemoryMessageStore` assigns ids with an `AtomicLong`, so two threads can never get the same id.
+
+**No loss: ACKs and retries**
+- The server stores a message first, then sends the sender an ACK containing `clientMsgId` and the new `id`.
+- If the client gets no ACK, it resends with the same `clientMsgId`.
+- Messages sent while offline are queued and sent on reconnect.
+
+**No duplication: dedup on the server**
+- The store keeps the set of `clientMsgId`s it has seen. A repeat returns the original message and is not stored again.
+- A duplicate is still ACKed (so the client stops retrying) but is never delivered again.
+- Clients also ignore server ids they have already seen.
+
+**Reconnect sync**
+- On HELLO the client sends `lastSeenId`. The server replies with every message after that id (`getAfter(lastSeenId)`), in order.
+- One lock in `ChatHub` covers both "store + deliver" and "sync + register for live messages".
+- Without the lock, a message arriving between the sync and the registration would be lost, or delivered twice. With it, each message arrives either in the sync or live, never both and never neither.
+
+**Known trade-offs**
+- Sending inside the lock is simple, but a slow socket could delay others. This is acceptable at class-project scale.
+- Sync sends everything after `lastSeenId` at once, which would need paging for very long histories.
+
+**Testing**
+- `StoreTest`, `HubTest`, `RoomsTest` and `GroupTest` check ids, dedup, ACKs, reconnect sync and room routing without sockets.
+
+## Group chat
+
+**Rooms**
+- Room names start with `#`. `Rooms` maps each room name to a set of usernames and supports JOIN and LEAVE.
+- It uses thread-safe collections, because many client threads join and leave at the same time.
+
+**Routing**
+- If `target` starts with `#`, the message goes only to that room's members, except the sender (who gets an ACK).
+- Only members can post. A non-member gets an ERROR, and the message is not stored.
+- Direct messages (target is a username) work as before.
+
+**Membership and offline users**
+- Membership is kept when a user disconnects, so offline members receive room messages on reconnect.
+- Reconnect sync includes messages sent to the user's rooms.
+- Room history reaches a newly joined user through the next sync from their `lastSeenId`.
+
+## Latency (fill in after integration)
+
+Method: round trip measured on the sender's own clock (send time to ACK time), divided by 2, so clock differences between phone and laptop never matter.
+
+| Clients | Messages per client | Avg (ms) | Min (ms) | p95 (ms) | Max (ms) |
+|---|---|---|---|---|---|
+| 1 | 50 | | | | |
+| 2 | 50 | | | | |
+| 5 | 50 | | | | |
+
+---
+
+# Person 3: Jassen Malak: 
+
+### Protocol A, SQLite Database and User Registration
+
+### Protocol A: custom text protocol (Application Layer)
+- One message = one line of UTF-8 text, ended by `\n`.
+- Seven fields separated by `|`: `TYPE|id|clientMsgId|sender|target|timestamp|text`
+- Example: `CHAT|1|c1|bob|alice|1796416196072|hello alice`
+- Message types: `REGISTER`, `LOGIN`, `HELLO` (sync request), `CHAT`, `ACK`, `ERROR`.
+- Escaping, so the text can contain anything: `\` becomes `\\`, `|` becomes `\|`, newline becomes `\n`. The parser splits only on unescaped `|`.
+- Invalid lines (wrong field count, unknown type, bad number) are rejected with an `ERROR` reply. They do not crash the server.
+- `ProtocolA` implements the team's shared `Protocol` interface (`encode` / `decode`), so it can be swapped with Protocol B (WebSocket + JSON).
+- Why this design: human-readable, easy to debug with `nc`, and small on the wire.
+
+### Transport Layer: TCP sockets
+- `ProtocolAServer` uses a `ServerSocket` and starts one thread per client.
+- A client that disconnects or crashes ends only its own thread. Its entry is removed from the `online` map, and other clients are not affected.
+- `online` is a `ConcurrentHashMap` (username -> client). Each client's `send()` is `synchronized`, so two threads never write to the same socket at once.
+- Test server port: 5050 (port 5000 is used by AirPlay on macOS).
+
+### Database (SQLite)
+- `users` table: `username` (unique), random 16-byte `salt`, `password_hash`, `created_at`.
+- `messages` table: `id` (server-assigned, auto-increment), `client_msg_id`, `type`, `sender`, `target`, `text`, `timestamp`.
+- Passwords are never stored in plain text: PBKDF2-HMAC-SHA256 with 100,000 iterations and a per-user salt. Login compares hashes with `MessageDigest.isEqual`.
+- Usernames: 3-20 letters, digits or `_`. Duplicate usernames are rejected.
+- `SqliteMessageStore` implements the team's `MessageStore` interface (`add`, `getAfter`) plus `getAfterFor`, `find`.
+
+### Reliability: no loss, no duplicates, offline sync
+- **No loss:** every `CHAT` is saved to SQLite before the sender gets its `ACK`, and the `ACK` carries the server id.
+- **No duplicates:** the client creates a unique `clientMsgId`. The server first looks up (sender, `clientMsgId`). A repeat gets the same `ACK` and is not stored or delivered again. A unique SQL index on (sender, `client_msg_id`) backs this up.
+- **Offline sync:** a client sends `HELLO` with the last message id it has. The server replies with every newer message for that user, in order, then `ACK "synced"`.
+- The server overwrites the `sender` field with the logged-in user, so a client cannot pretend to be someone else.
+
+### Performance: Protocol A (localhost, 200 messages after 20 warm-up)
+| Metric | Protocol A (text/TCP) | Protocol B (WebSocket/JSON) |
+|---|---|---|
+| Average latency | 0.725 ms | TODO (Person 4) |
+| Median latency | 0.552 ms | TODO |
+| 95th percentile | 1.318 ms | TODO |
+| Throughput | 1339.6 msg/s | TODO |
+| Message size | 88 bytes | 162 bytes as JSON (without WebSocket framing) |
+
+- Latency = time from sending a `CHAT` until the receiving client reads it. The sender's `ACK` is read first, so this is a conservative measure.
+- Measured on one laptop with no Wi-Fi, so these are best-case numbers.
+- Difference between A and B: TODO after Person 4's numbers (WebSocket adds a handshake and framing, and JSON is larger).
+
+### Limitations
+- Passwords travel unencrypted over TCP (no TLS). In the report, say this is out of scope or covered by the encryption feature.
+- One shared SQLite connection, so database access is serialized with `synchronized`.
+
+--- 
+
+## Person 4 
 #### Hala Maged: 
 
 bagarab haga aho.   
