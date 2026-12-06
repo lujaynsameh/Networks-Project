@@ -171,10 +171,31 @@ Method: round trip measured on the sender's own clock (send time to ACK time), d
 - One shared SQLite connection, so database access is serialized with `synchronized`.
 
 --- 
-
+`
 ## Person 4 
 #### Hala Maged: 
 
-bagarab haga aho.   
-jessyyyymalakkkk
-bagarab haga aho
+### Protocol B (JSON), Mobile Web UI & Comparison
+
+## Protocol B: JSON over WebSocket (Application Layer)
+- Serializes and deserializes `Message` objects using Gson over WebSocket on port `8081` (`ws://<laptop-ip>:8081`).
+- Preserves the shared `Message` schema (`id`, `clientMsgId`, `type`, `sender`, `target`, `timestamp`, `text`) across `REGISTER`, `LOGIN`, `HELLO`, `JOIN`, `CHAT`, `ACK`, and `ERROR`.
+- Why this design: structured JSON avoids manual escaping of `|` and newlines in message bodies, parses directly in the browser with `JSON.parse`/`JSON.stringify`, and works alongside Protocol A in the web client.
+
+## Web UI (`client/index.html`, `client/style.css`, `client/app.js`)
+- Served by `WebFileServer` over HTTP on port `8080` (`http://<laptop-ip>:8080`) for desktop and phone browsers on the same Wi-Fi subnet, using a `100dvh` mobile-friendly layout with collapsible room/target navigation and `pre-wrap` message formatting.
+- Lets the user switch outbound encoding between **Protocol B (JSON)** and **Protocol A (7-field `|` text with `\\`, `\|`, and `\n` escaping)**, while decoding incoming messages in either format.
+- Integrates with reliable sync and rooms: generates `clientMsgId`s, tracks `lastSeenId` and seen server `id`s to avoid duplicates, sends `HELLO` on reconnect, supports `#room` and direct targets with unread badges, and queues offline messages until the WebSocket reconnects.
+
+## Performance Comparison: Protocol A vs. Protocol B
+Method: round-trip latency and throughput measured on the sender's clock (send time to ACK/echo), comparing Protocol A (TCP text) with Protocol B (WebSocket JSON).
+
+| Metric | Protocol A (text/TCP) | Protocol B (WebSocket/JSON) | Notes |
+|---|---|---|---|
+| Average latency | 0.725 ms | 22.210 ms | localhost browser WS test; WS framing + JSON parsing |
+| Median latency | 0.552 ms | 11.500 ms | 20 measured messages after 3 warm-up messages |
+| 95th percentile | 1.318 ms | 113.400 ms | 25 ms send interval; tail spike on initial/broadcast bursts |
+| Throughput | 1339.6 msg/s | 34.7 msg/s | Throttled by 25 ms send timer in browser benchmark |
+| Message size | 88 bytes | 162 bytes (JSON, excl. WS frame) | JSON adds field names/braces over `|`-delimited fields |
+
+- **Trade-offs:** Protocol A is smaller on the wire and easy to test with raw TCP tools, while Protocol B gives structured JSON payloads and direct browser WebSocket compatibility.
