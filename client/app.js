@@ -37,6 +37,7 @@
     unread: new Map([["#general", 0]]),
     lastSeenId: 0,
     seenServerIds: new Set(),
+    seenClientIds: new Set(),
     pendingByClientId: new Map(),
     offlineQueue: [],
     reconnectTimer: null,
@@ -228,13 +229,7 @@
     }
   }
 
-  function appendFeedItem({ sender, target, text, timestamp, outgoing = false, id = 0 }) {
-    if (!els.messageFeed) return;
-    const card = document.createElement("div");
-    card.className = "msg-card" + (outgoing ? " outgoing" : "");
-
-    const meta = document.createElement("div");
-    meta.className = "msg-meta";
+  function formatMetaText({ sender, target, timestamp, id = 0 }) {
     const timeStr = new Date(timestamp || Date.now()).toLocaleTimeString([], {
       hour: "2-digit",
       minute: "2-digit",
@@ -242,7 +237,17 @@
     });
     const idPart = id > 0 ? ` · #${id}` : "";
     const targetPart = target ? ` → ${target}` : "";
-    meta.textContent = `${sender || "server"}${targetPart} · ${timeStr}${idPart}`;
+    return `${sender || "server"}${targetPart} · ${timeStr}${idPart}`;
+  }
+
+  function appendFeedItem({ sender, target, text, timestamp, outgoing = false, id = 0 }) {
+    if (!els.messageFeed) return null;
+    const card = document.createElement("div");
+    card.className = "msg-card" + (outgoing ? " outgoing" : "");
+
+    const meta = document.createElement("div");
+    meta.className = "msg-meta";
+    meta.textContent = formatMetaText({ sender, target, timestamp, id });
 
     const body = document.createElement("div");
     body.className = "msg-text";
@@ -252,6 +257,22 @@
     card.appendChild(body);
     els.messageFeed.appendChild(card);
     els.messageFeed.scrollTop = els.messageFeed.scrollHeight;
+    return { card, meta, body };
+  }
+
+  function updatePendingCard(pendingEntry, msg) {
+    if (!pendingEntry) return;
+    if (pendingEntry.meta) {
+      pendingEntry.meta.textContent = formatMetaText({
+        sender: msg.sender || pendingEntry.sender,
+        target: msg.target || pendingEntry.target,
+        timestamp: msg.timestamp || pendingEntry.timestamp,
+        id: msg.id
+      });
+    }
+    if (pendingEntry.body && typeof msg.text === "string") {
+      pendingEntry.body.textContent = msg.text;
+    }
   }
 
   function sendRawOrQueue(msg, queueIfOffline = false) {
@@ -332,7 +353,10 @@
     switch (msg.type) {
       case "ACK": {
         if (msg.clientMsgId && state.pendingByClientId.has(msg.clientMsgId)) {
+          const pending = state.pendingByClientId.get(msg.clientMsgId);
+          updatePendingCard(pending, msg);
           state.pendingByClientId.delete(msg.clientMsgId);
+          state.seenClientIds.add(msg.clientMsgId);
         }
         if (msg.text && /login|register|auth/i.test(msg.text)) {
           setFeedback(msg.text, false);
@@ -352,6 +376,21 @@
         break;
       }
       case "CHAT": {
+        if (msg.clientMsgId && state.pendingByClientId.has(msg.clientMsgId)) {
+          const pending = state.pendingByClientId.get(msg.clientMsgId);
+          updatePendingCard(pending, msg);
+          state.pendingByClientId.delete(msg.clientMsgId);
+          state.seenClientIds.add(msg.clientMsgId);
+          return;
+        }
+
+        if (msg.clientMsgId && state.seenClientIds.has(msg.clientMsgId)) {
+          return;
+        }
+        if (msg.clientMsgId) {
+          state.seenClientIds.add(msg.clientMsgId);
+        }
+
         const isSelf = Boolean(state.username && msg.sender === state.username);
         const bucket = msg.target && msg.target.startsWith("#")
           ? msg.target
@@ -470,25 +509,37 @@
     if (!text.trim()) return;
 
     const clientMsgId = makeClientMsgId();
+    const timestamp = Date.now();
+    const sender = state.username || "guest";
+    const target = state.activeTarget;
+
     const msg = {
       id: 0,
       clientMsgId,
       type: "CHAT",
-      sender: state.username || "guest",
-      target: state.activeTarget,
-      timestamp: Date.now(),
+      sender,
+      target,
+      timestamp,
       text
     };
 
-    state.pendingByClientId.set(clientMsgId, msg);
-    appendFeedItem({
-      sender: msg.sender,
-      target: msg.target,
-      text: msg.text,
-      timestamp: msg.timestamp,
+    const created = appendFeedItem({
+      sender,
+      target,
+      text,
+      timestamp,
       outgoing: true,
       id: 0
     });
+
+    if (created) {
+      state.pendingByClientId.set(clientMsgId, {
+        ...created,
+        sender,
+        target,
+        timestamp
+      });
+    }
 
     sendRawOrQueue(msg, true);
     if (els.messageInput) {
