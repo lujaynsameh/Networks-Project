@@ -34,9 +34,32 @@ public class ProtocolA implements Protocol {
                 + escape(m.text);
     }
 
-    /** Turns one received line back into a Message. Throws IllegalArgumentException if the line is invalid. */
+    /**
+     * Turns one received line back into a Message.
+     * Never throws: if the line is invalid, it returns a Message of type ERROR
+     * whose text explains the problem (team rule: bad input = ERROR reply, never a crash).
+     */
     @Override
     public Message decode(String raw) {
+        try {
+            return parse(raw);
+        } catch (IllegalArgumentException e) {   // also covers NumberFormatException
+            return error("bad format: " + e.getMessage());
+        }
+    }
+
+    /** Builds an ERROR message from the server. */
+    public static Message error(String reason) {
+        Message m = new Message();
+        m.type = Message.Type.ERROR;
+        m.sender = "server";
+        m.text = reason;
+        m.timestamp = System.currentTimeMillis();
+        return m;
+    }
+
+    /** The real parser. Throws IllegalArgumentException on invalid input; decode() catches it. */
+    private Message parse(String raw) {
         if (raw == null) {
             throw new IllegalArgumentException("empty message");
         }

@@ -74,11 +74,9 @@ public class ProtocolAServer {
                 if (line.isBlank()) {
                     continue;
                 }
-                Message m;
-                try {
-                    m = protocol.decode(line);
-                } catch (IllegalArgumentException e) {
-                    client.send(enc(reply(Message.Type.ERROR, "bad format: " + e.getMessage())));
+                Message m = protocol.decode(line);
+                if (m.type == Message.Type.ERROR) {      // decode() reports bad input as an ERROR message
+                    client.send(enc(m));
                     continue;
                 }
 
