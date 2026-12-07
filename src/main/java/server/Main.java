@@ -37,7 +37,7 @@ public class Main {
         // Application-layer protocols, chosen per connection with ?proto=A / ?proto=B
         Map<String, Protocol> protocols = new LinkedHashMap<>();
         protocols.put("A", new ProtocolA());       // Person 3: custom pipe-separated text
-        // protocols.put("B", new ProtocolB());    // Person 4: JSON, add when ProtocolB exists
+        protocols.put("B", new ProtocolB());    // Person 4: JSON, add when ProtocolB exists
 
         HubChatServer chat = new HubChatServer(WS_PORT, metrics, hub, db, protocols, "A");
         chat.start();
