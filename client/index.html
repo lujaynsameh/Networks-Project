@@ -1,34 +1,97 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Chat (test client)</title>
-<style>
-  body { font-family: system-ui, sans-serif; margin: 0; padding: 12px; }
-  #log { height: 60vh; overflow-y: auto; border: 1px solid #ccc; padding: 8px; margin-bottom: 8px; }
-  form { display: flex; gap: 8px; }
-  input { flex: 1; padding: 10px; font-size: 1rem; }
-  button { padding: 10px 16px; font-size: 1rem; }
-</style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>CSEN 503 Chat Client</title>
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-<!-- Placeholder client so Person 1 can test the server.
-     Person 4 replaces this with the real UI. -->
-<h3>Test client <small id="state">connecting…</small></h3>
-<div id="log"></div>
-<form id="f"><input id="msg" autocomplete="off" placeholder="Type a message"><button>Send</button></form>
-<script>
-const log = document.getElementById("log"), state = document.getElementById("state");
-const ws = new WebSocket("ws://" + location.hostname + ":8081");
-ws.onopen = () => state.textContent = "connected";
-ws.onclose = () => state.textContent = "disconnected";
-ws.onmessage = e => { const d = document.createElement("div"); d.textContent = e.data; log.appendChild(d); log.scrollTop = log.scrollHeight; };
-document.getElementById("f").onsubmit = e => {
-  e.preventDefault();
-  const i = document.getElementById("msg");
-  if (i.value && ws.readyState === 1) { ws.send(i.value); i.value = ""; }
-};
-</script>
+  <div id="app" class="app-shell">
+    <header class="topbar">
+      <div class="brand-group">
+        <button id="toggleRoomsBtn" class="icon-btn mobile-only" type="button" aria-label="Toggle rooms">
+          Rooms
+        </button>
+        <div>
+          <h1 class="app-title">CSEN 503 Chat</h1>
+          <div class="status-row">
+            <span id="connStatus" class="status-pill status-offline">Disconnected</span>
+            <span id="syncStatus" class="meta-text">lastSeenId: 0</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="protocol-control">
+        <label for="protocolSelect">Protocol</label>
+        <select id="protocolSelect" aria-label="Select wire protocol">
+          <option value="B">Protocol B (JSON / WS)</option>
+          <option value="A">Protocol A (Text | WS)</option>
+        </select>
+      </div>
+    </header>
+
+    <section id="authPanel" class="auth-panel">
+      <div class="auth-inputs">
+        <input id="usernameInput" type="text" placeholder="Username (3-20 chars)" autocomplete="username" />
+        <input id="passwordInput" type="password" placeholder="Password" autocomplete="current-password" />
+      </div>
+      <div class="auth-actions">
+        <button id="loginBtn" class="btn btn-primary" type="button">Login</button>
+        <button id="registerBtn" class="btn btn-secondary" type="button">Register</button>
+        <button id="helloSyncBtn" class="btn btn-ghost" type="button">Sync (HELLO)</button>
+      </div>
+      <div id="authFeedback" class="feedback-line" aria-live="polite"></div>
+    </section>
+
+    <div class="workspace">
+      <aside id="roomSidebar" class="sidebar">
+        <div class="sidebar-header">
+          <h2>Rooms &amp; Targets</h2>
+          <button id="closeRoomsBtn" class="icon-btn mobile-only" type="button" aria-label="Close rooms">
+            ✕
+          </button>
+        </div>
+
+        <form id="joinRoomForm" class="join-form">
+          <input id="roomInput" type="text" placeholder="#room or username" aria-label="Room or target username" />
+          <button id="joinRoomBtn" class="btn btn-primary btn-sm" type="submit">JOIN</button>
+        </form>
+
+        <ul id="targetList" class="target-list">
+          <li class="target-item active" data-target="#general">
+            <span class="target-name">#general</span>
+            <span class="badge hidden" data-unread="#general">0</span>
+          </li>
+        </ul>
+
+        <div class="queue-summary">
+          <span>Queued offline: <strong id="queuedCount">0</strong></span>
+          <button id="flushQueueBtn" class="btn btn-ghost btn-xs" type="button">Flush</button>
+        </div>
+      </aside>
+
+      <main class="chat-column">
+        <div class="active-target-bar">
+          <span>Sending to: <strong id="activeTargetLabel">#general</strong></span>
+          <span id="currentUserLabel" class="meta-text">Guest</span>
+        </div>
+
+        <div id="messageFeed" class="message-feed" role="log" aria-live="polite"></div>
+
+        <form id="messageForm" class="composer">
+          <textarea
+            id="messageInput"
+            rows="1"
+            placeholder="Type a message (supports | and newlines)..."
+            aria-label="Message text"
+          ></textarea>
+          <button id="sendBtn" class="btn btn-primary send-btn" type="submit">Send</button>
+        </form>
+      </main>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
 </body>
 </html>
