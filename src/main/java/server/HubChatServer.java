@@ -17,10 +17,19 @@ public class HubChatServer extends ChatServer {
         this.protocol = protocol;
     }
 
+    /** One fixed hub Client per connection, so the hub can tell exactly which device closed. */
+    private ChatHub.Client clientFor(WebSocket conn) {
+        ChatHub.Client c = conn.getAttachment();
+        if (c == null) {
+            c = msg -> safeSend(conn, protocol.encode(msg));
+            conn.setAttachment(c);
+        }
+        return c;
+    }
+
     @Override
     protected void handleMessage(WebSocket sender, String raw) {
         Message m = protocol.decode(raw);
-        if (m == null) return;
 
         // Bad input: the protocol returns an ERROR message, so send it back
         if (m.type == Message.Type.ERROR) {
@@ -34,16 +43,20 @@ public class HubChatServer extends ChatServer {
         switch (m.type) {
             case HELLO:
                 getClients().put(sender, m.sender);   // real username from now on
-                hub.onHello(m.sender, m.id, msg -> safeSend(sender, protocol.encode(msg)));
+                hub.onHello(m.sender, m.id, clientFor(sender));
                 break;
             case CHAT:
                 if (user.startsWith("guest-")) return;   // must HELLO first
                 m.sender = user;                         // never trust the client's sender field
-                hub.onChat(m);
+                hub.onChat(m, clientFor(sender));
                 break;
             case JOIN:
                 if (user.startsWith("guest-")) return;
                 hub.onJoin(user, m.target);
+                break;
+            case LEAVE:
+                if (user.startsWith("guest-")) return;
+                hub.onLeave(user, m.target);
                 break;
             default:
                 break;   // REGISTER / LOGIN belong to Person 3
@@ -54,21 +67,20 @@ public class HubChatServer extends ChatServer {
     public void onClose(WebSocket conn, int code, String reason, boolean remote) {
         String user = getClients().get(conn);         // read BEFORE super removes it
         super.onClose(conn, code, reason, remote);
-        notifyHub(user);
+        notifyHub(user, conn);
     }
 
     @Override
     public void onError(WebSocket conn, Exception ex) {
         String user = (conn == null) ? null : getClients().get(conn);
         super.onError(conn, ex);
-        notifyHub(user);
+        notifyHub(user, conn);
     }
 
-    // Only tell the hub if the user has no other live connection.
-    // This protects a phone that reconnected before the old socket's close event arrived.
-    private void notifyHub(String user) {
-        if (user != null && !user.startsWith("guest-") && !getClients().containsValue(user)) {
-            hub.onDisconnect(user);
+    // Removes only THIS connection from the hub; the user's other devices stay online.
+    private void notifyHub(String user, WebSocket conn) {
+        if (user != null && !user.startsWith("guest-") && conn.getAttachment() != null) {
+            hub.onDisconnect(user, conn.getAttachment());
         }
     }
 }

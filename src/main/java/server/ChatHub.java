@@ -1,23 +1,31 @@
 package server;
 
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Coordinates storing, live delivery (direct and room), and reconnect sync.
  * One lock guards both "store + deliver" and "sync + register",
  * so a live message can never slip between a client's sync and its registration.
+ *
+ * Because every send happens inside the lock, in id order, each connection
+ * receives message ids in increasing order. The client can therefore keep
+ * lastSeenId = the biggest id it has received.
  */
 public class ChatHub {
 
-    /** How the hub sends a message to one client. The connection code implements this. */
+    /** How the hub sends a message to one connection. The server code implements this. */
     public interface Client {
         void send(Message m);
     }
 
     private final MessageStore store;
     private final Rooms rooms;
-    private final Map<String, Client> online = new HashMap<>();   // username -> connection
+    // username -> every connection (device) that user has open right now
+    private final Map<String, Set<Client>> online = new HashMap<>();
     private final Object lock = new Object();
 
     public ChatHub(MessageStore store, Rooms rooms) {
@@ -34,33 +42,43 @@ public class ChatHub {
         return target != null && target.startsWith("#");
     }
 
-    /** Called when a client sends a CHAT. Stores, ACKs the sender, delivers. */
-    public void onChat(Message incoming) {
+    /**
+     * Called when a client sends a CHAT. Stores, ACKs the sending connection, delivers.
+     * @param from the connection the message came from (gets the ACK or ERROR)
+     */
+    public void onChat(Message incoming, Client from) {
         synchronized (lock) {
             boolean room = isRoom(incoming.target);
 
             // Rule 1: only members may post to a room. Reject BEFORE storing.
             if (room && !rooms.isMember(incoming.target, incoming.sender)) {
-                send(incoming.sender, error(incoming.sender, "You are not in " + incoming.target));
+                from.send(error(incoming.sender, "You are not in " + incoming.target));
                 return;
             }
 
             Message stored = store.add(incoming);
-            send(stored.sender, Acks.makeAck(stored));       // always ACK, even for duplicates
+            from.send(Acks.makeAck(stored));                 // always ACK, even for duplicates
 
             if (stored != incoming) {
                 return;                                      // duplicate: never deliver twice
             }
 
+            // Who should see it: the room's members (or the one target user),
+            // plus the sender's OTHER devices so all of their phones show the same chat.
+            Set<String> users = new LinkedHashSet<>();
             if (room) {
-                // Rule 2: every member except the sender
-                for (String member : rooms.members(stored.target)) {
-                    if (!member.equals(stored.sender)) {
-                        send(member, stored);
+                users.addAll(rooms.members(stored.target));
+            } else {
+                users.add(stored.target);
+            }
+            users.add(stored.sender);
+
+            for (String user : users) {
+                for (Client c : online.getOrDefault(user, Set.of())) {
+                    if (c != from) {                         // the sending phone already shows it
+                        c.send(stored);
                     }
                 }
-            } else {
-                send(stored.target, stored);
             }
         }
     }
@@ -73,7 +91,8 @@ public class ChatHub {
                     conn.send(m);
                 }
             }
-            online.put(username, conn);                      // register AFTER syncing, inside the lock
+            // register AFTER syncing, inside the lock
+            online.computeIfAbsent(username, u -> new HashSet<>()).add(conn);
         }
     }
 
@@ -84,25 +103,37 @@ public class ChatHub {
         }
     }
 
-    /** Called when a user leaves a room. */
+    /** Called on LEAVE. */
     public void onLeave(String username, String room) {
         synchronized (lock) {
             rooms.leave(room, username);
         }
     }
 
-    /** Called when a socket closes. Room membership is deliberately kept. */
-    public void onDisconnect(String username) {
+    /** Called when one connection closes. The user's other devices stay online. Room membership is kept. */
+    public void onDisconnect(String username, Client conn) {
         synchronized (lock) {
-            online.remove(username);
+            Set<Client> conns = online.get(username);
+            if (conns != null) {
+                conns.remove(conn);
+                if (conns.isEmpty()) {
+                    online.remove(username);
+                }
+            }
         }
     }
 
-    // Sends to a user if they are online; offline users get it via sync later
-    private void send(String username, Message m) {
-        Client c = online.get(username);
-        if (c != null) {
-            c.send(m);
+    /** True if the user has at least one open connection (used by tests and metrics). */
+    public boolean isOnline(String username) {
+        synchronized (lock) {
+            return online.containsKey(username);
+        }
+    }
+
+    /** Number of distinct users online right now. */
+    public int onlineUsers() {
+        synchronized (lock) {
+            return online.size();
         }
     }
 
