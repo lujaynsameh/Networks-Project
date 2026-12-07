@@ -1,86 +1,198 @@
 package server;
 
 import org.java_websocket.WebSocket;
+import org.java_websocket.handshake.ClientHandshake;
+
+import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
- * Plugs Person 2's ChatHub into Person 1's ChatServer without editing it.
- * Overrides handleMessage (the hook she left for integration) and the close/error events.
+ * The integrated chat server (task 1.9). Builds on Person 1's ChatServer
+ * (connections, safe sending, metrics) and plugs in:
+ *   - Person 3's Database for REGISTER / LOGIN,
+ *   - Person 2's ChatHub for storing, routing, ACKs, rooms and reconnect sync,
+ *   - Person 3's / Person 4's Protocol, chosen per connection.
+ *
+ * Protocol choice: the client connects to ws://host:8081/?proto=A or ?proto=B.
+ * Every message on that connection is decoded and encoded with that protocol,
+ * so a phone on Protocol A can chat with a phone on Protocol B: the hub only
+ * ever sees Message objects.
+ *
+ * Rules enforced here (the "rules" part of both application protocols):
+ *   1. Before LOGIN only REGISTER and LOGIN are accepted.
+ *   2. The sender is always the logged-in user of the connection, never the client's field.
+ *   3. CHAT needs a clientMsgId (for dedup) and an existing user or a #room as target.
+ *   4. Bad input gets an ERROR reply; the connection stays open.
  */
 public class HubChatServer extends ChatServer {
 
-    private final ChatHub hub;
-    private final Protocol protocol;
+    private static final Pattern ROOM_NAME = Pattern.compile("#[A-Za-z0-9_-]{1,30}");
 
-    public HubChatServer(int port, Metrics metrics, ChatHub hub, Protocol protocol) {
-        super(port, metrics);
-        this.hub = hub;
-        this.protocol = protocol;
+    private final ChatHub hub;
+    private final Database db;
+    private final Map<String, Protocol> protocols;   // "A" -> ProtocolA, "B" -> ProtocolB
+    private final String defaultProtocol;
+    private final Metrics metrics;
+
+    /** Everything the server remembers about one open connection. */
+    private static class Session {
+        final Protocol protocol;
+        final String protocolName;
+        volatile String user;            // null until LOGIN succeeds
+        volatile ChatHub.Client client;  // one fixed object per connection (the hub uses it as an identity)
+
+        Session(Protocol protocol, String protocolName) {
+            this.protocol = protocol;
+            this.protocolName = protocolName;
+        }
     }
 
-    /** One fixed hub Client per connection, so the hub can tell exactly which device closed. */
-    private ChatHub.Client clientFor(WebSocket conn) {
-        ChatHub.Client c = conn.getAttachment();
-        if (c == null) {
-            c = msg -> safeSend(conn, protocol.encode(msg));
-            conn.setAttachment(c);
-        }
-        return c;
+    public HubChatServer(int port, Metrics metrics, ChatHub hub, Database db,
+                         Map<String, Protocol> protocols, String defaultProtocol) {
+        super(port, metrics);
+        this.hub = hub;
+        this.db = db;
+        this.protocols = protocols;
+        this.defaultProtocol = defaultProtocol;
+        this.metrics = metrics;
     }
 
     @Override
-    protected void handleMessage(WebSocket sender, String raw) {
-        Message m = protocol.decode(raw);
+    public void onOpen(WebSocket conn, ClientHandshake handshake) {
+        super.onOpen(conn, handshake);
+        String name = protocolFromUrl(handshake.getResourceDescriptor());   // e.g. "/?proto=B"
+        Session s = new Session(protocols.get(name), name);
+        s.client = msg -> safeSend(conn, s.protocol.encode(msg));
+        conn.setAttachment(s);
+        System.out.println("[ws] " + getClients().get(conn) + " uses Protocol " + name);
+    }
 
-        // Bad input: the protocol returns an ERROR message, so send it back
-        if (m.type == Message.Type.ERROR) {
-            safeSend(sender, protocol.encode(m));
+    /** Reads ?proto=X from the URL; unknown or missing -> the default protocol. */
+    private String protocolFromUrl(String resource) {
+        if (resource != null) {
+            int i = resource.indexOf("proto=");
+            if (i >= 0) {
+                String name = resource.substring(i + 6).split("&")[0].toUpperCase();
+                if (protocols.containsKey(name)) {
+                    return name;
+                }
+            }
+        }
+        return defaultProtocol;
+    }
+
+    @Override
+    protected void handleMessage(WebSocket conn, String raw) {
+        Session s = conn.getAttachment();
+        if (s == null) return;
+        Message m = s.protocol.decode(raw);
+
+        if (m.type == Message.Type.ERROR) {          // decode() reports bad input as ERROR
+            s.client.send(m);
             return;
         }
 
-        String user = getClients().get(sender);       // "guest-N" until HELLO
-        if (user == null) return;
+        // Rule 1: before login, only REGISTER and LOGIN
+        if (s.user == null) {
+            switch (m.type) {
+                case REGISTER -> register(s, m);
+                case LOGIN -> login(conn, s, m);
+                default -> s.client.send(reply(Message.Type.ERROR, "login first"));
+            }
+            return;
+        }
 
         switch (m.type) {
-            case HELLO:
-                getClients().put(sender, m.sender);   // real username from now on
-                hub.onHello(m.sender, m.id, clientFor(sender));
-                break;
-            case CHAT:
-                if (user.startsWith("guest-")) return;   // must HELLO first
-                m.sender = user;                         // never trust the client's sender field
-                hub.onChat(m, clientFor(sender));
-                break;
-            case JOIN:
-                if (user.startsWith("guest-")) return;
-                hub.onJoin(user, m.target);
-                break;
-            case LEAVE:
-                if (user.startsWith("guest-")) return;
-                hub.onLeave(user, m.target);
-                break;
-            default:
-                break;   // REGISTER / LOGIN belong to Person 3
+            case HELLO -> {
+                hub.onHello(s.user, m.id, s.client);             // m.id carries lastSeenId
+                s.client.send(reply(Message.Type.ACK, "synced")); // tells the client the catch-up is done
+            }
+            case CHAT -> chat(s, m);
+            case JOIN, LEAVE -> joinOrLeave(s, m);
+            case REGISTER, LOGIN -> s.client.send(reply(Message.Type.ERROR, "already logged in as " + s.user));
+            default -> s.client.send(reply(Message.Type.ERROR, "unsupported type " + m.type));
         }
+    }
+
+    private void register(Session s, Message m) {
+        String err = db.register(m.sender, m.text);          // password travels in the text field
+        s.client.send(err == null ? reply(Message.Type.ACK, "registered")
+                                  : reply(Message.Type.ERROR, err));
+    }
+
+    private void login(WebSocket conn, Session s, Message m) {
+        if (!db.checkLogin(m.sender, m.text)) {
+            s.client.send(reply(Message.Type.ERROR, "wrong username or password"));
+            return;
+        }
+        s.user = m.sender;
+        getClients().put(conn, s.user);                      // show the real name in logs
+        Message ok = reply(Message.Type.ACK, "logged in");
+        ok.target = s.user;
+        s.client.send(ok);
+        System.out.println("[ws] logged in: " + s.user + " (Protocol " + s.protocolName + ")");
+    }
+
+    private void chat(Session s, Message m) {
+        if (m.clientMsgId == null || m.clientMsgId.isBlank()) {
+            s.client.send(reply(Message.Type.ERROR, "clientMsgId is required"));
+            return;
+        }
+        boolean room = m.target != null && m.target.startsWith("#");
+        if (!room && !db.userExists(m.target)) {
+            s.client.send(reply(Message.Type.ERROR, "no such user: " + m.target));
+            return;
+        }
+        m.sender = s.user;                                   // Rule 2: never trust the client
+        m.id = 0;                                            // the store assigns the real id
+        m.timestamp = System.currentTimeMillis();            // server time, one clock for everyone
+        if (m.text == null) m.text = "";
+        metrics.chatMessage();
+        hub.onChat(m, s.client);
+    }
+
+    private void joinOrLeave(Session s, Message m) {
+        if (m.target == null || !ROOM_NAME.matcher(m.target).matches()) {
+            s.client.send(reply(Message.Type.ERROR, "room names look like #team (letters, digits, _ or -)"));
+            return;
+        }
+        if (m.type == Message.Type.JOIN) {
+            hub.onJoin(s.user, m.target);
+        } else {
+            hub.onLeave(s.user, m.target);
+        }
+        Message ok = reply(Message.Type.ACK, m.type == Message.Type.JOIN ? "joined" : "left");
+        ok.target = m.target;                                // tells the client which room
+        s.client.send(ok);
     }
 
     @Override
     public void onClose(WebSocket conn, int code, String reason, boolean remote) {
-        String user = getClients().get(conn);         // read BEFORE super removes it
         super.onClose(conn, code, reason, remote);
-        notifyHub(user, conn);
+        disconnect(conn);
     }
 
     @Override
     public void onError(WebSocket conn, Exception ex) {
-        String user = (conn == null) ? null : getClients().get(conn);
         super.onError(conn, ex);
-        notifyHub(user, conn);
+        if (conn != null) disconnect(conn);
     }
 
     // Removes only THIS connection from the hub; the user's other devices stay online.
-    private void notifyHub(String user, WebSocket conn) {
-        if (user != null && !user.startsWith("guest-") && conn.getAttachment() != null) {
-            hub.onDisconnect(user, conn.getAttachment());
+    // Safe to call twice (onError and onClose can both fire).
+    private void disconnect(WebSocket conn) {
+        Session s = conn.getAttachment();
+        if (s != null && s.user != null) {
+            hub.onDisconnect(s.user, s.client);
         }
+    }
+
+    private static Message reply(Message.Type type, String text) {
+        Message r = new Message();
+        r.type = type;
+        r.sender = "server";
+        r.text = text;
+        r.timestamp = System.currentTimeMillis();
+        return r;
     }
 }

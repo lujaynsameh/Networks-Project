@@ -35,9 +35,9 @@
   - Result: closing one client's browser does not affect the rest.
 
 ## Metrics (server monitoring)
-- Tracked: active connections, total connections, total messages, messages/second, bytes received/sent, uptime.
-- Console line every 5 s; JSON at `/api/metrics`; `metrics.html` polls it every second.
+- Tracked: active connections, users online (logged in), total connections, chat messages (CHAT only), messages/second (chat messages only), frames received (all message types), bytes received/sent, uptime.
 
+- Console line every 5 s; JSON at `/api/metrics`; `metrics.html` polls it every second.
 ## Performance: Scalability
 Latency = round trip from a client sending a message to receiving the server's broadcast of that same message (20 messages per client, 50 ms apart). Clients and server ran on the same laptop (localhost), so there is no Wi-Fi delay in these numbers.
 
@@ -68,7 +68,8 @@ Latency = round trip from a client sending a message to receiving the server's b
 
 **Message identity**
 - Each message has two ids: `clientMsgId` (made by the client, used to recognize a resend) and `id` (assigned by the server, increasing from 1, used for ordering and sync).
-- `InMemoryMessageStore` assigns ids inside a `synchronized` method, so only one thread at a time can take the next id. The duplicate check, the id and the insert happen together, which an `AtomicLong` alone would not guarantee.
+- `InMemoryMessageStore` assigns ids inside a `synchronized` method,
+ so only one thread at a time can take the next id. The duplicate check, the id and the insert happen together, which an `AtomicLong` alone would not guarantee.
 
 **No loss: ACKs and retries**
 - The server stores a message first, then sends the sender an ACK containing `clientMsgId` and the new `id`.
