@@ -121,32 +121,11 @@ Both protocols carry the same seven fields: `type`, `id`, `clientMsgId`, `sender
 - One copy of each message is stored and delivered to all members.
 - Offline members receive missed messages when they reconnect.
 
-## Known limitations
-- No TLS: passwords and messages are readable on the network.
-- The server console prints incoming frames, including passwords sent at login.
-- The page keeps its state in memory: after a reload you log in again, and unsent messages are lost.
-- The web page has no button for leaving a room.
-- Sync sends all missed messages at once (no paging).
-
-## Tests
-
-Without a running server (replace the class name with `ProtocolATest`, `StoreTest`, `HubTest`, `RoomsTest`, `GroupTest` or `DatabaseTest`):
-```
-mvn compile exec:java "-Dexec.mainClass=server.ProtocolATest"
-```
-
-Against a running server (start it with a separate database, then use a second terminal):
-```
-mvn compile exec:java "-Dexec.mainClass=server.Main" "-Dexec.args=rubric.db"
-mvn compile exec:java "-Dexec.mainClass=server.RubricTest"
-mvn compile exec:java "-Dexec.mainClass=server.LoadTest"
-```
-
 ## Team
 
 | Member | Responsibility |
 |---|---|
-| Lujayn Sameh | Server core, networking, metrics, integration |
-| Jana Khaled | Message store, sync, group chat |
-| Jassen Malak | Protocol A, database, registration |
-| Hala Maged | Protocol B, web client |
+| P1) Lujayn Sameh | Server core, networking, metrics, integration |
+| P2) Jana Khaled | Message store, sync, group chat |
+| P3) Jassen Malak | Protocol A, database, registration |
+| P4) Hala Maged | Protocol B, web client |
