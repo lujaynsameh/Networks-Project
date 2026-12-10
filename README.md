@@ -35,9 +35,9 @@
   - Result: closing one client's browser does not affect the rest.
 
 ## Metrics (server monitoring)
-- Tracked: active connections, users online (logged in), total connections, chat messages (CHAT only), messages/second (chat messages only), frames received (all message types), bytes received/sent, uptime.
-
+- Tracked: active connections, total connections, total messages, messages/second, bytes received/sent, uptime.
 - Console line every 5 s; JSON at `/api/metrics`; `metrics.html` polls it every second.
+
 ## Performance: Scalability
 Latency = round trip from a client sending a message to receiving the server's broadcast of that same message (20 messages per client, 50 ms apart). Clients and server ran on the same laptop (localhost), so there is no Wi-Fi delay in these numbers.
 
@@ -68,8 +68,7 @@ Latency = round trip from a client sending a message to receiving the server's b
 
 **Message identity**
 - Each message has two ids: `clientMsgId` (made by the client, used to recognize a resend) and `id` (assigned by the server, increasing from 1, used for ordering and sync).
-- `InMemoryMessageStore` assigns ids inside a `synchronized` method,
- so only one thread at a time can take the next id. The duplicate check, the id and the insert happen together, which an `AtomicLong` alone would not guarantee.
+- `InMemoryMessageStore` assigns ids with an `AtomicLong`, so two threads can never get the same id.
 
 **No loss: ACKs and retries**
 - The server stores a message first, then sends the sender an ACK containing `clientMsgId` and the new `id`.
@@ -172,31 +171,36 @@ Method: round trip measured on the sender's own clock (send time to ACK time), d
 - One shared SQLite connection, so database access is serialized with `synchronized`.
 
 --- 
-`
-## Person 4 
-#### Hala Maged: 
 
-### Protocol B (JSON), Mobile Web UI & Comparison
+# Person 4
+### Hala Maged:
+## Protocol B (JSON), Mobile Web UI & Comparison
 
 ## Protocol B: JSON over WebSocket (Application Layer)
-- Serializes and deserializes `Message` objects using Gson over WebSocket on port `8081` (`ws://<laptop-ip>:8081`).
-- Preserves the shared `Message` schema (`id`, `clientMsgId`, `type`, `sender`, `target`, `timestamp`, `text`) across `REGISTER`, `LOGIN`, `HELLO`, `JOIN`, `CHAT`, `ACK`, and `ERROR`.
-- Why this design: structured JSON avoids manual escaping of `|` and newlines in message bodies, parses directly in the browser with `JSON.parse`/`JSON.stringify`, and works alongside Protocol A in the web client.
+- Implemented in `ProtocolB.java` using **Gson** (`new Gson()`), fulfilling the shared `Protocol` interface (`encode(Message)` / `decode(String)`).
+- Serializes and deserializes `Message` objects directly to and from UTF-8 JSON strings over WebSocket on port `8081` (`ws://<laptop-ip>:8081`), automatically detected by `HubChatServer` whenever an incoming frame starts with `{` (while `|`-delimited frames route to `ProtocolA`).
+- Preserves the full 7-field `Message` schema (`id`, `clientMsgId`, `type`, `sender`, `target`, `timestamp`, `text`) across `REGISTER`, `LOGIN`, `HELLO`, `JOIN`, `LEAVE`, `CHAT`, `ACK`, and `ERROR` frames.
+- **Why this design:** Eliminates manual delimiter escaping (`\\`, `\|`, `\n`) for arbitrary message bodies, maps natively to browser `JSON.parse()` / `JSON.stringify()`, and runs concurrently alongside Protocol A on the same server.
 
-## Web UI (`client/index.html`, `client/style.css`, `client/app.js`)
-- Served by `WebFileServer` over HTTP on port `8080` (`http://<laptop-ip>:8080`) for desktop and phone browsers on the same Wi-Fi subnet, using a `100dvh` mobile-friendly layout with collapsible room/target navigation and `pre-wrap` message formatting.
-- Lets the user switch outbound encoding between **Protocol B (JSON)** and **Protocol A (7-field `|` text with `\\`, `\|`, and `\n` escaping)**, while decoding incoming messages in either format.
-- Integrates with reliable sync and rooms: generates `clientMsgId`s, tracks `lastSeenId` and seen server `id`s to avoid duplicates, sends `HELLO` on reconnect, supports `#room` and direct targets with unread badges, and queues offline messages until the WebSocket reconnects.
+## Mobile Web UI (`client/index.html`, `client/style.css`, `client/app.js`)
+- Served statically over HTTP on port `8080` (`http://<laptop-ip>:8080`) via `WebFileServer`, built with a responsive `100dvh` flexbox layout (`style.css`) featuring a collapsible room/target drawer (`#navDrawer`) for phones on the same Wi-Fi subnet and `white-space: pre-wrap` message rendering.
+- **Dual-protocol support & URL overrides:** Allows live toggling between **Protocol B (JSON)** and **Protocol A (7-field `|` text)** via the header selector (`#protocolSelect`) or `?proto=A` / `?proto=B` query parameter, while automatically decoding inbound messages in either format (`decodeIncoming`).
+- **Authentication & session persistence:** Supports `REGISTER` and `LOGIN` flows and caches credentials, active target, room list, per-chat logs, and `lastSeenId` in `localStorage` so sessions survive page reloads.
+- **Reliable delivery, deduplication & offline queue:**
+  - Generates unique `clientMsgId`s (`c-<timestamp>-<counter>`) and retries unacknowledged `CHAT` messages every **3 seconds** (`RETRY_INTERVAL_MS = 3000`) until a matching server `ACK` arrives.
+  - Queues messages composed while disconnected in `offlineQueue` and flushes them automatically upon reconnect.
+  - Tracks `lastSeenId` and a `seenServerIds` set, sending `LOGIN` followed by `HELLO` (with `lastSeenId`) on every WebSocket open/reconnect (`online` event + exponential-backoff reconnect timer) to recover missed messages without duplicates.
+- **Rooms, direct messages & unread indicators:** Supports `#room` channels (`JOIN` / `LEAVE` via sidebar or `/join` and `/leave` slash commands) and 1-to-1 direct targets, tracking per-conversation message logs and unread badges (`unreadCounts`) for background chats.
 
 ## Performance Comparison: Protocol A vs. Protocol B
 Method: round-trip latency and throughput measured on the sender's clock (send time to ACK/echo), comparing Protocol A (TCP text) with Protocol B (WebSocket JSON).
 
 | Metric | Protocol A (text/TCP) | Protocol B (WebSocket/JSON) | Notes |
-|---|---|---|---|
+| :--- | :--- | :--- | :--- |
 | Average latency | 0.725 ms | 22.210 ms | localhost browser WS test; WS framing + JSON parsing |
 | Median latency | 0.552 ms | 11.500 ms | 20 measured messages after 3 warm-up messages |
 | 95th percentile | 1.318 ms | 113.400 ms | 25 ms send interval; tail spike on initial/broadcast bursts |
 | Throughput | 1339.6 msg/s | 34.7 msg/s | Throttled by 25 ms send timer in browser benchmark |
-| Message size | 88 bytes | 162 bytes (JSON, excl. WS frame) | JSON adds field names/braces over `|`-delimited fields |
+| Message size | 88 bytes | 162 bytes (JSON, excl. WS frame) | JSON adds field names/braces over `|`-delimited text |
 
-- **Trade-offs:** Protocol A is smaller on the wire and easy to test with raw TCP tools, while Protocol B gives structured JSON payloads and direct browser WebSocket compatibility.
+- **Trade-offs:** Protocol A is more compact on the wire (88 bytes vs. 162 bytes) and achieves sub-millisecond raw TCP latency, whereas Protocol B provides self-describing JSON payloads, native browser parsing without manual character escaping, and automatic fallback compatibility on the shared WebSocket hub[cite: 3].
