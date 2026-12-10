@@ -8,7 +8,7 @@ A chat app where one laptop is the server and phones on the same Wi-Fi are the c
 - Offline queue and automatic sync on reconnect, without duplicates
 - Live server metrics page
 
-**Report:** [Design & Performance Evaluation (PDF)](./report/CSEN503_Design_Document.pdf) · **Test plan:** [TESTING.md](./TESTING.md)
+**Report:** [Design & Performance Evaluation (PDF)](./report/CSEN503_Design_Document.pdf) ·
 
 ## How to run
 
