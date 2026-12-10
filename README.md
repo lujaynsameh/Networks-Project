@@ -1,5 +1,8 @@
 # Networks-Project 
 
+## Design & Evaluation Report
+- **[CSEN 503 Design & Performance Evaluation Report (PDF)](./report/CSEN503_Design_Document.pdf)** — Full 3-page architecture, Protocol A vs. B specification, additional features, and benchmark report.
+
 # Person 1: Lujayn Sameh 
 
 ### Server Core (Network, Transport, Metrics)
@@ -204,3 +207,5 @@ Method: round-trip latency and throughput measured on the sender's clock (send t
 | Message size | 88 bytes | 162 bytes (JSON, excl. WS frame) | JSON adds field names/braces over `|`-delimited text |
 
 - **Trade-offs:** Protocol A is more compact on the wire (88 bytes vs. 162 bytes) and achieves sub-millisecond raw TCP latency, whereas Protocol B provides self-describing JSON payloads, native browser parsing without manual character escaping, and automatic fallback compatibility on the shared WebSocket hub[cite: 3].
+
+
