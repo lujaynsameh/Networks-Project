@@ -70,12 +70,12 @@ public class ReportBenchmark {
                 List<ChatHub.Client> clients = new ArrayList<>();
                 for (int i = 0; i < n; i++) {
                     String u = "u" + i; got.put(u, new ConcurrentHashMap<>());
-                    ChatHub.Client c = msg -> { String w = A.encode(msg);       // same encode the server does
+                    ChatHub.Client c = msg -> { A.encode(msg);       // same encode the server does
                         if (msg.type == Message.Type.CHAT) got.get(u).merge(msg.clientMsgId, 1, Integer::sum); };
                     clients.add(c); hub.onHello(u, Long.MAX_VALUE, c);
                 }
                 long[] lat = new long[total]; CountDownLatch go = new CountDownLatch(1);
-                List<Thread> ts = new ArrayList<>(); long[] t0 = new long[1];
+                List<Thread> ts = new ArrayList<>();
                 for (int i = 0; i < n; i++) {
                     final int me = i; Thread t = new Thread(() -> {
                         try { go.await(); } catch (Exception e) {}
