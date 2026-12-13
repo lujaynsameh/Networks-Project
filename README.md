@@ -55,8 +55,12 @@ src/main/java/server/
   storage/                   SQLite and in-memory stores
   tools/                     load test, benchmarks, demo rehearsal
   tests/                     unit tests
-report/                      design document (PDF + Markdown source)
+report/                      design document (PDF)
 ```
+
+The folders under `src/main/java/server/` organize source files by responsibility.
+All Java files declare `package server;`, so executable classes use names such as
+`server.Main` and `server.LoadTest`, not `server.tools.LoadTest`.
 
 | Part | Folder | Files |
 |---|---|---|
@@ -78,13 +82,13 @@ mvn compile exec:java "-Dexec.mainClass=server.Main" "-Dexec.args=loadtest.db"
 
 | What | Class (`-Dexec.mainClass=...`) |
 |---|---|
-| Unit tests | `server.tests.HubTest`, `StoreTest`, `RoomsTest`, `GroupTest`, `ProtocolATest`, `DatabaseTest` |
-| Demo rehearsal (needs the server) | `server.tools.RubricTest` |
-| Load test (needs the server) | `server.tools.LoadTest`; set `PROTO_NAME` to `"A"` or `"B"` in the file |
-| Report tables: size, codec time, hashing | `server.tools.ReportBenchmark` |
-| Protocol A over raw TCP | start `server.tools.ProtocolAServer` (port 5050, uses `chat.db`), then run `server.tools.BenchmarkProtocolA` |
+| Unit tests | `server.HubTest`, `server.StoreTest`, `server.RoomsTest`, `server.GroupTest`, `server.ProtocolATest`, `server.DatabaseTest` |
+| Demo rehearsal (needs the server) | `server.RubricTest` |
+| Load test (needs the server) | `server.LoadTest`; set `PROTO_NAME` to `"A"` or `"B"` in the file |
+| Report tables: size, codec time, hashing | `server.ReportBenchmark` |
+| Protocol A over raw TCP | start `server.ProtocolAServer` (port 5050, uses `chat.db`), then run `server.BenchmarkProtocolA` |
 
-Example: `mvn -q compile exec:java "-Dexec.mainClass=server.tools.LoadTest"`
+Example: `mvn -q compile exec:java "-Dexec.mainClass=server.LoadTest"`
 
 ## Design
 
@@ -167,7 +171,7 @@ Session: `LOGIN` -> `ACK "logged in"` -> `HELLO(lastSeenId)` -> missed messages 
 
 ## Performance
 
-Latency, scalability, protocol comparison and password-hashing results, with their setups, are in Section 4 of the [report](./report/CSEN503_Design_Report.pdf). Re-run them with the commands in "Tests and benchmarks" above.
+Latency, scalability, protocol comparison and password-hashing results, with their setups, are in Section 4 of the [report](./report/Project_Report.pdf). Re-run them with the commands in "Tests and benchmarks" above.
 
 ## Team
 

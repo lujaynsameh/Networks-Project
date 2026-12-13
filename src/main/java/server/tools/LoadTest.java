@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * Run (server must be running; use a separate database so test users stay out of the demo):
  *   terminal 1: mvn -q compile exec:java -Dexec.mainClass=server.Main -Dexec.args="loadtest.db"
- *   terminal 2: mvn -q compile exec:java -Dexec.mainClass=server.LoadTest [-Dexec.args="<server-ip>"]
+ *   terminal 2: mvn -q compile exec:java -Dexec.mainClass=server.LoadTest "-Dexec.args=<server-ip>"
  */
 public class LoadTest {
     static final int[] SIZES = {1, 2, 5, 10, 50};
