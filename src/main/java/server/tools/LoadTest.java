@@ -32,8 +32,11 @@ public class LoadTest {
     static final int MSGS_PER_CLIENT = 20;
     static final int INTERVAL_MS = 50;
     static final String PASSWORD = "loadtest";
-    static final Protocol PROTO = new ProtocolA();
-
+ // Which protocol the test speaks: "A" or "B". Change this ONE value.
+ //Set PROTO_NAME below to "A" or "B" to choose the protocol
+    static final String PROTO_NAME = "A";
+    
+    static final Protocol PROTO = PROTO_NAME.equals("B") ? new ProtocolB() : new ProtocolA();
     static class Bot extends WebSocketClient {
         final String name;
         final LinkedBlockingQueue<Message> replies = new LinkedBlockingQueue<>();  // ACK / ERROR
@@ -87,7 +90,8 @@ public class LoadTest {
 
     public static void main(String[] args) throws Exception {
         String host = args.length > 0 ? args[0] : "localhost";
-        URI uri = new URI("ws://" + host + ":8081/?proto=A");
+       // URI uri = new URI("ws://" + host + ":8081/?proto=A");
+         URI uri = new URI("ws://" + host + ":8081/?proto=B");
 
         StringBuilder table = new StringBuilder();
         table.append("| Clients (N) | Messages | Avg one-way (ms) | Median (ms) | p95 (ms) | Max (ms) | Lost | Duplicated |\n");
