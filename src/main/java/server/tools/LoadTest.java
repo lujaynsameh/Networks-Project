@@ -90,8 +90,8 @@ public class LoadTest {
 
     public static void main(String[] args) throws Exception {
         String host = args.length > 0 ? args[0] : "localhost";
-       // URI uri = new URI("ws://" + host + ":8081/?proto=A");
-         URI uri = new URI("ws://" + host + ":8081/?proto=B");
+        //selects which protcol based on the  PROTO_NAME variable
+       URI uri = new URI("ws://" + host + ":8081/?proto=" + PROTO_NAME);
 
         StringBuilder table = new StringBuilder();
         table.append("| Clients (N) | Messages | Avg one-way (ms) | Median (ms) | p95 (ms) | Max (ms) | Lost | Duplicated |\n");
