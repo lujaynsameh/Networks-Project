@@ -5,11 +5,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * Keeps all messages in memory (a simple list).
- * Messages are lost when the server stops. Person 3's database store
- * will replace this later, which is why we use the MessageStore interface.
- */
+
+ // Keeps all messages in memory (a simple list).
+ 
 public class InMemoryMessageStore implements MessageStore {
 
     // All stored messages, in the order they arrived
